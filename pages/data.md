@@ -16,6 +16,19 @@ Die folgende Grafik veranschaulicht das Datenmodell mit Metadatenfeldern für ei
 
 ![Datenmodell](assets/img/sgb_datamodel.svg){:style="max-width: 70%; display: block; margin: auto;"}
 
+### Identifikatoren
+
+Die Identifikatoren der Objekte sind Teil der öffentlichen URL, zum Beispiel `items/abb01313.html`. Die Plattform kennt drei Schemata. Der Identifikator eines Medienobjekts beginnt immer mit `m`.
+
+| Inhalt                  | Metadatenobjekt           | Medienobjekt                                   | Beispiel                           |
+| ----------------------- | ------------------------- | ---------------------------------------------- | ---------------------------------- |
+| Quellen aus Büchern     | `abb` + Nummer            | `m` + Nummer, bei mehreren `m` + Nummer + `_n` | `abb01313`, `m01313`, `m01313_1`   |
+| Data Story              | `ds-` + Story             | `m-` + Story                                   | `ds-seide`, `m-seide`              |
+| Quelle einer Data Story | `ds-` + Story + `-` + Nr. | `m-` + Story + `-` + Nr. + `_n`                | `ds-seide-13`, `m-seide-13_1`      |
+| Datensatz               | `dataset` + Nummer        | `m` + Nummer + `_raw_csv` oder `_refined_csv`  | `dataset100359`, `m100359_raw_csv` |
+
+Das Metadatenobjekt einer Data Story (`ds-seide`) enthält die PDF-Version der Story. Die zugehörigen Quellen sind eigene Metadatenobjekte (`ds-seide-13`) und verweisen mit `dcterms:isPartOf` auf die Story. Das Datenmodell oben gilt für alle Schemata. Eine ausführliche Beschreibung steht in der [Dokumentation des Datenmodells](https://dokumentation.stadtgeschichtebasel.ch/products/research-data/datamodel/){:target="\_blank"}.
+
 ## Datendokumentation
 
 Die Stadt.Geschichte.Basel macht projektbezogene Daten in verschiedenen Formaten zugänglich. Verfügbar sind wissenschaftliche Publikationen mit Projektbezug einerseits, sowie die Metadaten zu den auf dieser Plattform bereitgestellten Quellen und historischen Forschungsdaten andererseits.
