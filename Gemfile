@@ -8,6 +8,7 @@ gem 'webrick'
 gem 'logger'
 gem 'base64'
 gem 'ostruct'
+gem 'bigdecimal'
 
 # needed for Rake tasks
 gem 'rake'
