@@ -10,6 +10,7 @@ require 'net/http'
 require 'uri'
 require 'openssl'
 require 'time'
+require 'http/cookie'
 
 # Helpers for the download_by_csv task.
 # Kept in a module since all files in "rakelib" share one namespace.
@@ -63,7 +64,7 @@ module CBDownload
   #############################################################################
 
   # returns [status, path] where status is :downloaded or :skipped
-  def self.fetch_to_file(url, output_dir, rename, index, total, delay)
+  def self.fetch_to_file(url, output_dir, rename, index, total, delay, cookie_hosts = [])
     puts "[#{index}/#{total}] #{url}"
 
     # when the new name is known up front, skip before touching the network
@@ -78,7 +79,7 @@ module CBDownload
     throttle(delay)
 
     with_retries do
-      with_response(url) do |response, final_uri|
+      with_response(url, cookie_hosts) do |response, final_uri|
         name = rename || filename_from(response, final_uri, index)
         dest = File.join(output_dir, sanitize_filename(name, "item_#{index}"))
         if File.exist?(dest)
@@ -99,9 +100,9 @@ module CBDownload
   #############################################################################
 
   # request url, following redirects, and yield the successful response
-  def self.with_response(url)
+  def self.with_response(url, cookie_hosts = [])
     uri = parse_uri(url)
-    cookies = {}
+    cookies = HTTP::CookieJar.new
     result = nil
 
     (MAX_REDIRECTS + 1).times do
@@ -123,15 +124,18 @@ module CBDownload
         request['Accept'] = '*/*'
         # ask for the bytes as they are so streamed binaries are never gzipped
         request['Accept-Encoding'] = 'identity'
-        request['Cookie'] = cookie_header(cookies) unless cookies.empty?
+        cookie = cookie_header(cookies, uri, cookie_hosts)
+        request['Cookie'] = cookie unless cookie.empty?
         if uri.user
           request.basic_auth(percent_decode(uri.user), percent_decode(uri.password.to_s))
         end
 
         http.request(request) do |response|
-          collect_cookies(cookies, response)
+          collect_cookies(cookies, response, uri)
           if response.is_a?(Net::HTTPRedirection)
             redirect = next_location(uri, response)
+          elsif response.is_a?(Net::HTTPPartialContent)
+            raise Error, 'server returned 206 Partial Content for a full download'
           elsif response.is_a?(Net::HTTPSuccess)
             result = yield(response, uri)
           else
@@ -194,20 +198,45 @@ module CBDownload
     target
   end
 
-  # keep session cookies through the whole chain, some repositories set one
-  # on the permalink host and expect it back on the object host
-  def self.collect_cookies(cookies, response)
+  def self.parse_cookie_hosts(hosts)
+    hosts.to_s.split(',').map { |host| normalize_cookie_host(host) }.reject(&:empty?).uniq
+  end
+
+  def self.normalize_cookie_host(host)
+    host.to_s.strip.downcase.sub(/\.\z/, '')
+  end
+
+  # The jar enforces cookie scope unless a destination host is explicitly trusted.
+  def self.collect_cookies(cookie_jar, response, uri)
     fields = response.get_fields('set-cookie')
     return if fields.nil?
 
-    fields.each do |raw|
-      name, value = raw.split(';', 2).first.to_s.strip.split('=', 2)
-      cookies[name] = value if name && !name.empty? && value
-    end
+    fields.each { |cookie| cookie_jar.parse(cookie, uri) }
   end
 
-  def self.cookie_header(cookies)
-    cookies.map { |name, value| "#{name}=#{value}" }.join('; ')
+  def self.cookie_header(cookie_jar, uri, trusted_hosts)
+    host = normalize_cookie_host(uri.host)
+    cookies = cookie_jar.cookies(uri).reject { |cookie| !cookie_safe_for_scheme?(cookie, uri) }
+
+    # Explicitly trusted hosts may receive cookies outside their normal scope.
+    if trusted_hosts.include?(host)
+      cookie_jar.cookies.each do |cookie|
+        next if cookies.include?(cookie)
+        next if normalize_cookie_host(cookie.origin.host) == host
+        next unless cookie_safe_for_scheme?(cookie, uri)
+
+        cookies << cookie
+      end
+    end
+
+    HTTP::Cookie.cookie_value(cookies)
+  end
+
+  def self.cookie_safe_for_scheme?(cookie, uri)
+    return false if cookie.secure && uri.scheme != 'https'
+    return false if cookie.origin.scheme == 'https' && uri.scheme == 'http'
+
+    true
   end
 
   def self.parse_retry_after(value)
@@ -374,19 +403,21 @@ module CBDownload
 end
 
 desc "download objects and rename using csv"
-task :download_by_csv, [:csv_file, :download_link, :download_rename, :output_dir, :delay] do |_t, args|
+task :download_by_csv, [:csv_file, :download_link, :download_rename, :output_dir, :delay, :cookie_hosts] do |_t, args|
   # set default arguments
   args.with_defaults(
     csv_file: 'download.csv',
     download_link: 'url',
     download_rename: 'filename_new',
     output_dir: 'download/',
-    delay: '1'
+    delay: '1',
+    cookie_hosts: ''
   )
 
   # rake arguments always arrive as strings
   delay = args.delay.to_f
   delay = 0.0 if delay.negative?
+  cookie_hosts = CBDownload.parse_cookie_hosts(args.cookie_hosts)
 
   # check for csv file
   unless File.exist?(args.csv_file)
@@ -430,7 +461,7 @@ task :download_by_csv, [:csv_file, :download_link, :download_rename, :output_dir
     rename = nil if rename.empty?
 
     begin
-      status, = CBDownload.fetch_to_file(url, args.output_dir, rename, index + 1, total, delay)
+      status, = CBDownload.fetch_to_file(url, args.output_dir, rename, index + 1, total, delay, cookie_hosts)
       status == :skipped ? skipped += 1 : downloaded += 1
     rescue StandardError => e
       puts "  ERROR: #{e.message}"
