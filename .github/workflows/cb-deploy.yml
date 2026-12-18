@@ -1,6 +1,6 @@
 ######
 #
-# cb-gh-deploy, revision 2026-12-15
+# cb-deploy, revision 2026-12-15
 #
 # GitHub Action workflow file to build and deploy a CollectionBuilder project on GitHub Pages
 #
